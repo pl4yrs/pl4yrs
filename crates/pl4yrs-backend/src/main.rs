@@ -38,7 +38,7 @@ pub async fn main() -> Result<()> {
         .with(
             tracing_subscriber::fmt::layer().with_filter(
                 tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| "pl4yrs_backend=debug,axum=info,tower_http=info".into()),
+                    .unwrap_or_else(|_| "pl4yrs_backend=info,axum=info,tower_http=info".into()),
             ),
         )
         .init();
