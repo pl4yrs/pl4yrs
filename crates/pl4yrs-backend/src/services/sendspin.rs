@@ -14,6 +14,8 @@ use tracing::{debug, error, warn};
 use valuable::Valuable;
 
 const SENDSPIN_STATUS_POLL_INTERVAL_MS: u64 = 200;
+pub const DEFAULT_SENDSPIN_CONFIG_FILE: &str = "/etc/sendspin-cli.conf";
+pub const DEFAULT_SENDSPIN_SOCK: &str = "/var/run/sendspin-cli/control.sock";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SendSpinStatus {
@@ -29,6 +31,7 @@ pub struct SendSpinStatus {
     pub stream: String,
     pub codec: String,
     pub track: String,
+    pub album: String,
     pub position: Option<Position>,
     pub group_volume: Option<u8>,
     pub group: String,
@@ -231,6 +234,7 @@ impl SendSpinService {
                     "stream" => status.stream = value.to_string(),
                     "codec" => status.codec = value.to_string(),
                     "track" => status.track = value.to_string(),
+                    "album" => status.album = value.to_string(),
                     "position" => {
                         status.position = Self::parse_optional_position(value).map(
                             |(position, duration, estimated)| Position {
@@ -370,6 +374,7 @@ impl Default for SendSpinStatus {
             stream: String::new(),
             codec: String::new(),
             track: String::new(),
+            album: String::new(),
             position: None,
             group_volume: None,
             group: String::new(),
@@ -618,6 +623,7 @@ state: playing
 stream: receiving
 codec: FLAC
 track: No Stairway to Heaven
+album: Greatest Hits
 position: 1:23 / 42:18 (estimated)
 group volume: 42
 group: All Rooms
@@ -640,6 +646,7 @@ note: one coffee please!";
         assert_eq!(status.stream, "receiving");
         assert_eq!(status.codec, "FLAC");
         assert_eq!(status.track, "No Stairway to Heaven");
+        assert_eq!(status.album, "Greatest Hits");
 
         let position = status.position.unwrap();
         assert_eq!(position.position, Duration::from_secs(83));
