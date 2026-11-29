@@ -2181,6 +2181,8 @@ dependencies = [
  "futures-core",
  "http-body-util",
  "pl4yrs-api",
+ "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

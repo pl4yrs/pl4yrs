@@ -14,6 +14,8 @@ use tracing::{debug, error, warn};
 use valuable::Valuable;
 
 const SENDSPIN_STATUS_POLL_INTERVAL_MS: u64 = 200;
+pub const DEFAULT_SENDSPIN_CONFIG_FILE: &str = "/etc/sendspin-cli.conf";
+pub const DEFAULT_SENDSPIN_SOCK: &str = "/var/run/sendspin-cli/control.sock";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SendSpinStatus {
