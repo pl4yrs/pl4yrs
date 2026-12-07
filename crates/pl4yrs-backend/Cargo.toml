@@ -34,6 +34,7 @@ tracing = { version = "0.1.44", features = ["valuable"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 valuable = { version = "0.1.1", features = ["derive"] }
 pl4yrs-api = { workspace = true }
+toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
