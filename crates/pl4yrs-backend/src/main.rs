@@ -1,9 +1,11 @@
 mod api;
+mod config;
 mod services;
 #[cfg(test)]
 mod test_support;
 
 use crate::api::state;
+use crate::config::BackendConfig;
 use crate::services::sendspin;
 use crate::services::updater::{self, ReleaseChannel, UpdaterService};
 use anyhow::{Context, Result};
@@ -36,14 +38,12 @@ struct Args {
     /// Path to the system build info carrying the running version
     #[arg(long, env = "PL4YRS_SYSTEM_BUILD_INFO", default_value = updater::DEFAULT_BUILD_INFO_PATH)]
     update_build_info: PathBuf,
-    /// Release channel used for update checks
-    #[arg(
-        long,
-        env = "PL4YRS_UPDATE_CHANNEL",
-        value_enum,
-        default_value_t = ReleaseChannel::Prerelease
-    )]
-    update_channel: ReleaseChannel,
+    /// Backend configuration file
+    #[arg(long, env = "PL4YRS_BACKEND_CONFIG", default_value = config::DEFAULT_CONFIG_PATH)]
+    config: PathBuf,
+    /// Release channel used for update checks.
+    #[arg(long, env = "PL4YRS_UPDATE_CHANNEL", value_enum)]
+    update_channel: Option<ReleaseChannel>,
     /// Update check interval in seconds
     #[arg(long, env = "PL4YRS_UPDATE_INTERVAL_SECS", default_value_t = updater::DEFAULT_INTERVAL_SECS)]
     update_interval_secs: u64,
@@ -66,6 +66,10 @@ pub async fn main() -> Result<()> {
     debug!("Parsing cmdline arguments");
     let args = Args::parse();
 
+    let backend_config = BackendConfig::load(&args.config);
+    let update_channel = resolve_channel(args.update_channel, &backend_config);
+    info!(channel = %update_channel, config = %args.config.display(), "update channel configured");
+
     let state = state::AppState::new(
         args.sendspin_sock.unwrap(),
         args.sendspin_config_file.unwrap(),
@@ -74,7 +78,7 @@ pub async fn main() -> Result<()> {
     UpdaterService::new(
         args.update_repo,
         args.update_build_info,
-        args.update_channel,
+        update_channel,
         std::time::Duration::from_secs(args.update_interval_secs),
         std::time::Duration::from_secs(args.update_initial_delay_secs),
     )
@@ -95,4 +99,47 @@ async fn run_app(state: state::AppState, port: u16) -> Result<()> {
         .await
         .with_context(|| "Failed to run axum server")?;
     Ok(())
+}
+
+/// Resolve the effective update channel: CLI flag or environment variable
+/// first, then the configuration file, finally the production-safe fallback.
+fn resolve_channel(cli: Option<ReleaseChannel>, config: &BackendConfig) -> ReleaseChannel {
+    cli.or(config.update.channel)
+        .unwrap_or(ReleaseChannel::Stable)
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    fn config_with(channel: ReleaseChannel) -> BackendConfig {
+        BackendConfig {
+            update: config::UpdateConfig {
+                channel: Some(channel),
+            },
+        }
+    }
+
+    #[test]
+    fn cli_wins_over_config() {
+        let config = config_with(ReleaseChannel::Stable);
+        assert_eq!(
+            resolve_channel(Some(ReleaseChannel::Prerelease), &config),
+            ReleaseChannel::Prerelease
+        );
+    }
+
+    #[test]
+    fn config_applies_without_cli() {
+        let config = config_with(ReleaseChannel::Prerelease);
+        assert_eq!(resolve_channel(None, &config), ReleaseChannel::Prerelease);
+    }
+
+    #[test]
+    fn fallback_is_stable() {
+        assert_eq!(
+            resolve_channel(None, &BackendConfig::default()),
+            ReleaseChannel::Stable
+        );
+    }
 }
