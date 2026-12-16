@@ -130,7 +130,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(progress.position.as_secs(), 8612);
-        assert_eq!(progress.estimated, true);
+        assert!(progress.estimated);
         assert!(progress.duration.is_none());
     }
 

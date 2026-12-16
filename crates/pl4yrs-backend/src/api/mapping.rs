@@ -11,6 +11,8 @@ impl From<&SendSpinStatus> for PlayerStatus {
             }),
             state: match status.state {
                 PlaybackState::Unknown => PlayerState::Unknown,
+                PlaybackState::Idle => PlayerState::Idle,
+                PlaybackState::Buffering => PlayerState::Buffering,
                 PlaybackState::Playing => PlayerState::Playing,
                 PlaybackState::Paused => PlayerState::Paused,
                 PlaybackState::Stopped => PlayerState::Stopped,
@@ -52,6 +54,8 @@ mod tests {
     #[test]
     fn map_playback_states() {
         let cases = [
+            (PlaybackState::Idle, PlayerState::Idle),
+            (PlaybackState::Buffering, PlayerState::Buffering),
             (PlaybackState::Playing, PlayerState::Playing),
             (PlaybackState::Paused, PlayerState::Paused),
             (PlaybackState::Stopped, PlayerState::Stopped),

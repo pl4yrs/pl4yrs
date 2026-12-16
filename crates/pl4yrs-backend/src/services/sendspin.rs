@@ -5,8 +5,8 @@ use std::fs::File;
 use std::io::{self, BufRead};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::sync::watch;
@@ -74,6 +74,8 @@ pub struct Position {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Valuable)]
 pub enum PlaybackState {
     Unknown,
+    Idle,
+    Buffering,
     Playing,
     Paused,
     Stopped,
@@ -85,6 +87,24 @@ pub struct SendSpinService {
     config_file: PathBuf,
     pub status_rx: watch::Receiver<SendSpinStatus>,
     status_tx: Arc<watch::Sender<SendSpinStatus>>,
+    health: Arc<RwLock<PlaybackHealth>>,
+}
+
+#[derive(Clone, Copy)]
+struct PlaybackHealth {
+    state: PlaybackState,
+    last_success: Option<Instant>,
+    idle_epoch: u64,
+}
+
+impl Default for PlaybackHealth {
+    fn default() -> Self {
+        Self {
+            state: PlaybackState::Unknown,
+            last_success: None,
+            idle_epoch: 0,
+        }
+    }
 }
 
 // Implementing the sendspin-cpp-cli protocol
@@ -97,12 +117,14 @@ impl SendSpinService {
             config_file,
             status_rx,
             status_tx: Arc::new(status_tx),
+            health: Arc::new(RwLock::new(PlaybackHealth::default())),
         }
     }
 
     pub fn start_polling(&self) {
         let socket_path = self.socket_path.clone();
         let tx = self.status_tx.clone();
+        let service = self.clone();
 
         tokio::spawn(async move {
             let mut ticker =
@@ -111,12 +133,16 @@ impl SendSpinService {
                 ticker.tick().await;
                 match Self::fetch_status(&socket_path).await {
                     Ok(status) => {
+                        service.record_health(Some(status.state));
                         if *tx.borrow() != status {
                             debug!(status = ?status, "Got new status response");
                             let _ = tx.send(status);
                         }
                     }
-                    Err(e) => warn!("sendspin poll failed: {e}"),
+                    Err(e) => {
+                        service.record_health(None);
+                        warn!("sendspin poll failed: {e}");
+                    }
                 }
             }
         });
@@ -148,7 +174,71 @@ impl SendSpinService {
         Ok(())
     }
 
+    pub fn socket_path(&self) -> PathBuf {
+        self.socket_path.clone()
+    }
+
+    pub async fn confirm_idle_at(socket: &Path) -> bool {
+        Self::fetch_status(socket).await.is_ok_and(|status| {
+            matches!(
+                status.state,
+                PlaybackState::Idle | PlaybackState::Paused | PlaybackState::Stopped
+            )
+        })
+    }
+
+    pub fn is_fresh_idle(&self) -> bool {
+        let health = self.health.read().unwrap_or_else(|e| e.into_inner());
+        health
+            .last_success
+            .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
+            && matches!(
+                health.state,
+                PlaybackState::Idle | PlaybackState::Paused | PlaybackState::Stopped
+            )
+    }
+
+    pub fn idle_epoch(&self) -> u64 {
+        self.health
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .idle_epoch
+    }
+
+    fn record_health(&self, state: Option<PlaybackState>) {
+        let mut health = self.health.write().unwrap_or_else(|e| e.into_inner());
+        let interrupted = !matches!(
+            state,
+            Some(PlaybackState::Idle | PlaybackState::Paused | PlaybackState::Stopped)
+        );
+        let expired = health
+            .last_success
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(5));
+        let idle_epoch = health
+            .idle_epoch
+            .wrapping_add(u64::from(interrupted || expired));
+        *health = PlaybackHealth {
+            state: state.unwrap_or(PlaybackState::Unknown),
+            last_success: state.map(|_| Instant::now()),
+            idle_epoch,
+        };
+    }
+
     async fn send_command(socket_path: &Path, cmd: &str) -> Result<String, SendSpinError> {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            Self::send_command_inner(socket_path, cmd),
+        )
+        .await
+        .map_err(|_| {
+            SendSpinError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "sendspin command timed out",
+            ))
+        })?
+    }
+
+    async fn send_command_inner(socket_path: &Path, cmd: &str) -> Result<String, SendSpinError> {
         let mut stream = UnixStream::connect(socket_path)
             .await
             .map_err(SendSpinError::Connect)?;
@@ -163,9 +253,13 @@ impl SendSpinService {
     async fn refresh_status(&self) {
         match Self::fetch_status(&self.socket_path).await {
             Ok(status) => {
+                self.record_health(Some(status.state));
                 let _ = self.status_tx.send(status);
             }
-            Err(e) => warn!("sendspin status refresh failed: {e}"),
+            Err(e) => {
+                self.record_health(None);
+                warn!("sendspin status refresh failed: {e}");
+            }
         }
     }
 
@@ -275,6 +369,8 @@ impl SendSpinService {
 
     fn parse_state(value: &str) -> PlaybackState {
         match value {
+            "idle" => PlaybackState::Idle,
+            "buffering" => PlaybackState::Buffering,
             "playing" => PlaybackState::Playing,
             "paused" => PlaybackState::Paused,
             "stopped" => PlaybackState::Stopped,
@@ -430,6 +526,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn idle_health_requires_fresh_success_and_tracks_brief_interruptions() {
+        let service = SendSpinService::new("/unused.sock".into(), "/unused.conf".into());
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Idle));
+        assert!(service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Buffering));
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Paused));
+        assert!(service.is_fresh_idle());
+        let epoch = service.idle_epoch();
+        service.record_health(Some(PlaybackState::Paused));
+        assert_eq!(service.idle_epoch(), epoch);
+        service.record_health(None);
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Idle));
+        assert!(service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Buffering));
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Paused));
+        assert!(service.is_fresh_idle());
+        assert_ne!(service.idle_epoch(), epoch);
+        let epoch = service.idle_epoch();
+        service.record_health(Some(PlaybackState::Playing));
+        service.record_health(Some(PlaybackState::Stopped));
+        assert_ne!(service.idle_epoch(), epoch);
+        let epoch = service.idle_epoch();
+        service.health.write().unwrap().last_success =
+            Some(Instant::now() - Duration::from_secs(6));
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Idle));
+        assert!(service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Buffering));
+        assert!(!service.is_fresh_idle());
+        service.record_health(Some(PlaybackState::Paused));
+        assert_ne!(service.idle_epoch(), epoch);
+    }
+
+    #[test]
     fn ok_response_accepts_ok() {
         for input in ["ok", "ok\n", " ok ", "\nok\n", "ok\r\n"] {
             assert!(
@@ -468,6 +602,14 @@ mod tests {
     #[test]
     fn state_parses_known_values() {
         assert_eq!(
+            serde_json::to_value(SendSpinService::parse_state("idle")).unwrap(),
+            serde_json::json!("Idle")
+        );
+        assert_eq!(
+            serde_json::to_value(SendSpinService::parse_state("buffering")).unwrap(),
+            serde_json::json!("Buffering")
+        );
+        assert_eq!(
             SendSpinService::parse_state("playing"),
             PlaybackState::Playing
         );
@@ -483,7 +625,7 @@ mod tests {
 
     #[test]
     fn state_defaults_to_unknown() {
-        for input in ["buffering", "", "PLAYING", "idle", "IDontKnowWhatImDoing"] {
+        for input in ["", "PLAYING", "IDLE", "BUFFERING", "IDontKnowWhatImDoing"] {
             assert_eq!(
                 SendSpinService::parse_state(input),
                 PlaybackState::Unknown,

@@ -15,6 +15,8 @@ pub struct BackendConfig {
 pub struct UpdateConfig {
     /// Default release channel for update checks.
     pub channel: Option<ReleaseChannel>,
+    pub mode: Option<pl4yrs_api::system::UpdateMode>,
+    pub idle_reboot_minutes: Option<u16>,
 }
 
 impl BackendConfig {
@@ -28,8 +30,19 @@ impl BackendConfig {
                 return Self::default();
             }
         };
-        match toml::from_str(&contents) {
-            Ok(config) => config,
+        match toml::from_str::<Self>(&contents) {
+            Ok(config) => {
+                if config
+                    .update
+                    .idle_reboot_minutes
+                    .is_some_and(|minutes| !(1..=1440).contains(&minutes))
+                {
+                    warn!(path = %path.display(), "invalid idle reboot interval in backend config, ignoring it");
+                    Self::default()
+                } else {
+                    config
+                }
+            }
             Err(err) => {
                 warn!(path = %path.display(), error = %err, "unable to parse backend config, ignoring it");
                 Self::default()

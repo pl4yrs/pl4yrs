@@ -206,7 +206,7 @@ mod tests {
             tx.send(command.to_owned()).unwrap();
             default_handler(command)
         });
-        let app_state = state::AppState::new(socket, dir.path().join("/fake.conf"));
+        let app_state = state::AppState::new(socket, dir.path().join("fake.conf"));
 
         (dir, rx, app_state)
     }

@@ -39,6 +39,8 @@ pub struct UpdaterService {
     repo: String,
     build_info_path: PathBuf,
     channel: ReleaseChannel,
+    settings: Option<super::settings::SettingsService>,
+    updates: Option<super::updates::UpdateService>,
     interval: Duration,
     initial_delay: Duration,
 }
@@ -84,14 +86,27 @@ impl UpdaterService {
             repo,
             build_info_path,
             channel,
+            settings: None,
+            updates: None,
             interval,
             initial_delay,
         }
     }
 
+    pub fn with_updates(mut self, updates: super::updates::UpdateService) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
+    pub fn with_settings(mut self, settings: super::settings::SettingsService) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
     /// Start the background polling task. Runs forever; logs and retries on failure.
     pub fn start_polling(&self) {
         let service = self.clone();
+        let mut settings_rx = self.settings.as_ref().map(|settings| settings.subscribe());
         tokio::spawn(async move {
             tokio::time::sleep(service.initial_delay).await;
             let mut last_available: Option<String> = None;
@@ -128,14 +143,38 @@ impl UpdaterService {
                         }
                     }
                 }
-                tokio::time::sleep(service.interval + jitter(MAX_JITTER_SECS)).await;
+                let wait = tokio::time::sleep(service.interval + jitter(MAX_JITTER_SECS));
+                if let Some(rx) = settings_rx.as_mut() {
+                    tokio::select! {
+                        _ = wait => {},
+                        result = rx.changed() => { if result.is_err() { break; } },
+                    }
+                } else {
+                    wait.await;
+                }
             }
         });
     }
 
     async fn check_once(&self) -> Result<UpdateCheck> {
+        if let Some(updates) = &self.updates {
+            updates.check().await?;
+            let snapshot = updates.snapshot();
+            return Ok(match (snapshot.running_version, snapshot.candidate) {
+                (Some(running), Some(candidate)) => UpdateCheck::Available {
+                    running,
+                    latest: candidate.version,
+                },
+                _ => UpdateCheck::UpToDate,
+            });
+        }
         let running = running_version(&self.build_info_path)?;
-        let tag = fetch_latest_release_tag(&self.repo, self.channel).await?;
+        let channel = self
+            .settings
+            .as_ref()
+            .map(|settings| settings.snapshot().update.channel.into())
+            .unwrap_or(self.channel);
+        let tag = fetch_latest_release_tag(&self.repo, channel).await?;
         Ok(evaluate(&running, &tag))
     }
 }

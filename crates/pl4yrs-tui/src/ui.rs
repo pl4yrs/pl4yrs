@@ -19,6 +19,10 @@ impl Widget for &App {
     // - https://docs.rs/ratatui/latest/ratatui/widgets/index.html
     // - https://github.com/ratatui/ratatui/tree/master/examples
     fn render(self, area: Rect, buf: &mut Buffer) {
+        if self.view == crate::app::AppView::System {
+            crate::system_ui::render(self, area, buf);
+            return;
+        }
         let help_height = if area.height >= 14 { 3 } else { 0 };
 
         let [help_area, player_area, footer_area] = Layout::vertical([
@@ -33,7 +37,28 @@ impl Widget for &App {
             .title_alignment(Alignment::Center)
             .border_type(BorderType::Rounded);
 
-        let text = "Welcome to Pl4yrs.\n";
+        let badge = self
+            .updates
+            .as_ref()
+            .map(|updates| {
+                if let Some(operation) = &updates.operation
+                    && !matches!(
+                        operation.stage,
+                        pl4yrs_api::updates::UpdateStage::Completed
+                            | pl4yrs_api::updates::UpdateStage::Failed
+                            | pl4yrs_api::updates::UpdateStage::RolledBack
+                    )
+                {
+                    return format!(" — {:?}", operation.stage);
+                }
+                updates
+                    .candidate
+                    .as_ref()
+                    .map(|candidate| format!(" — Update available: {}", candidate.version))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let text = format!("Tab: System / Updates{badge}\n");
 
         let paragraph = Paragraph::new(text)
             .block(block)

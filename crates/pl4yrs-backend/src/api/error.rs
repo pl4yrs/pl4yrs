@@ -27,6 +27,16 @@ impl IntoResponse for ApiResponseError {
             ApiErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
             ApiErrorCode::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             ApiErrorCode::UnprocessableEntity => StatusCode::UNPROCESSABLE_ENTITY,
+            ApiErrorCode::Conflict
+            | ApiErrorCode::UpdateConflict
+            | ApiErrorCode::StaleCandidate
+            | ApiErrorCode::UpdateRecoveryRequired => StatusCode::CONFLICT,
+            ApiErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ApiErrorCode::Forbidden => StatusCode::FORBIDDEN,
+            ApiErrorCode::SystemUnavailable
+            | ApiErrorCode::SshUnavailable
+            | ApiErrorCode::UpdateUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            ApiErrorCode::SettingsPersistenceError => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_GATEWAY,
         };
 
