@@ -5,6 +5,8 @@ use reqwest::Url;
 pub mod app;
 pub mod event;
 pub mod pl4yrs_client;
+pub mod system_client;
+pub mod system_ui;
 pub mod ui;
 pub mod widgets;
 

@@ -29,6 +29,7 @@ pub enum Event {
 
     /// Pl4yrs Backend Events
     Backend(BackendEvent),
+    System(crate::system_client::SystemEvent),
 }
 
 /// Application events.
