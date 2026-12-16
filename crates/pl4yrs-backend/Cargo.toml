@@ -12,9 +12,10 @@ depends = "$auto, sendspin-cli"
 section = "sound"
 priority = "optional"
 maintainer-scripts = "debian/"
-systemd-units = { enable = true, start = true, restart-after-upgrade = true }
+systemd-units = { unit-name = "pl4yrs-backend", enable = true, start = true, restart-after-upgrade = true }
 assets = [
     ["target/release/pl4yrs-backend", "usr/bin/", "755"],
+    ["debian/pl4yrs-update-worker.service", "usr/lib/systemd/system/pl4yrs-update-worker.service", "644"],
 ]
 
 [dependencies]

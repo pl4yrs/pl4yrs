@@ -12,6 +12,19 @@ pub enum ApiErrorCode {
     InvalidRequest,
     UnsupportedMediaType,
     UnprocessableEntity,
+    Conflict,
+    NotFound,
+    Forbidden,
+    SystemUnavailable,
+    SettingsPersistenceError,
+    SystemOperationFailed,
+    SshUnavailable,
+    SshOperationFailed,
+    UpdateUnavailable,
+    UpdateConflict,
+    StaleCandidate,
+    UpdateWorkerFailure,
+    UpdateRecoveryRequired,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

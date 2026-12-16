@@ -13,6 +13,23 @@ pub fn get_router(state: state::AppState) -> Router {
         .route("/config", get(handlers::get_config))
         .route("/volume", post(handlers::set_volume))
         .route("/health", get(handlers::health))
+        .route(
+            "/system/settings",
+            get(super::system::settings).patch(super::system::patch_settings),
+        )
+        .route(
+            "/system/ssh",
+            get(super::system::ssh).put(super::system::set_ssh),
+        )
+        .route("/system/updates", get(super::updates::status))
+        .route("/system/updates/check", post(super::updates::check))
+        .route("/system/updates/install", post(super::updates::install))
+        .route(
+            "/system/updates/operations/{id}",
+            get(super::updates::operation),
+        )
+        .route("/system/updates/events", get(super::updates::events))
+        .route("/system/reboot", post(super::updates::reboot))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
